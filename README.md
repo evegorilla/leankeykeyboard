@@ -21,6 +21,14 @@ __Tip: Switch to other language with language button or by long press on the spa
 
 __Tip: Do long press on the language button to choose between available languages__
 
+
+### Korean physical keyboard support (this fork):
+ * Based on [sng2c/LeanKeyKeyboard](https://github.com/sng2c/LeanKeyKeyboard) with Korean two-beolsik layout and Hangul composition.
+ * Physical hardware keyboards (e.g. Rii mini keyboard) now compose Hangul through the same KoreanAutomata as the on-screen keyboard.
+ * Press **Shift+Space** to toggle Korean/English.
+ * Backspace deletes by jamo while composing; Space/Enter commits composition.
+ * Tested on X96 X10 Pro running MINIX U8K Ultra FW005 (Android 11, 32-bit userspace) with a Rii keyboard.
+
 ### Screenshots:
  * __[Open screenshots](#screens)__
 
