@@ -29,6 +29,8 @@ __Tip: Do long press on the language button to choose between available language
  * Backspace deletes by jamo while composing; Space/Enter commits composition.
  * Tested on X96 X10 Pro running MINIX U8K Ultra FW005 (Android 11, 32-bit userspace) with a Rii keyboard.
 
+![Korean physical keyboard input](img/korean_physical_keyboard.jpg)
+
 ### Screenshots:
  * __[Open screenshots](#screens)__
 
