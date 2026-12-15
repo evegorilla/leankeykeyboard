@@ -1243,6 +1243,31 @@ public class LeanbackKeyboardContainer {
         switchToNextKeyboard();
     }
 
+    /**
+     * Whether the currently selected abc layout is the Korean (Hangul jamo) one.
+     * Detected from key labels so it follows layout switching (lang key / Shift+Space)
+     * without a separate flag that could go stale. The sym/num keyboard being on
+     * screen does not change the result: mAbcKeyboard still holds the abc layout.
+     */
+    public boolean isKoreanKeyboardActive() {
+        if (mAbcKeyboard == null) {
+            return false;
+        }
+        for (Key key : mAbcKeyboard.getKeys()) {
+            CharSequence label = key.label;
+            if (label == null) {
+                continue;
+            }
+            for (int i = 0; i < label.length(); i++) {
+                char c = label.charAt(i);
+                if (c >= '\u3131' && c <= '\u3163') { // Hangul compatibility jamo
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public void onClipboardClick(InputListener listener) {
         ClipboardManager clipBoard = (ClipboardManager) mContext.getSystemService(Context.CLIPBOARD_SERVICE);
 

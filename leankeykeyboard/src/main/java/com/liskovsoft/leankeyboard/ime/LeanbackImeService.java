@@ -8,6 +8,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Build.VERSION;
 import android.os.Handler;
 import android.os.Message;
+import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.InputDevice;
@@ -43,6 +44,8 @@ public class LeanbackImeService extends KeyMapperImeService {
     public static final String COMMAND_RESTART = "restart";
     private boolean mForceShowKbd;
     private KoreanAutomata koreanAutomata;
+    private boolean mPhysicalToggleKeyDown;
+    private boolean mPhysicalEnterConsumed;
 
     @SuppressLint("HandlerLeak")
     private final Handler mHandler = new Handler() {
@@ -385,6 +388,10 @@ public class LeanbackImeService extends KeyMapperImeService {
         event = mapEscToBack(event);
         keyCode = mapEscToBack(keyCode);
 
+        if (handlePhysicalKeyDown(keyCode, event)) {
+            return true;
+        }
+
         return isInputViewShown() && mKeyboardController.onKeyDown(keyCode, event) || super.onKeyDown(keyCode, event);
     }
 
@@ -394,7 +401,159 @@ public class LeanbackImeService extends KeyMapperImeService {
         event = mapEscToBack(event);
         keyCode = mapEscToBack(keyCode);
 
+        if (handlePhysicalKeyUp(keyCode, event)) {
+            return true;
+        }
+
         return isInputViewShown() && mKeyboardController.onKeyUp(keyCode, event) || super.onKeyUp(keyCode, event);
+    }
+
+    /**
+     * Physical (hardware) keyboard support, e.g. Rii mini keyboard.
+     * Shift+Space (or the language-switch key) toggles the layout, same as the
+     * on-screen lang key. While the Korean layout is active, letter keys are
+     * mapped to two-beolsik jamo and routed through handleTextEntry(), i.e.
+     * through KoreanAutomata, exactly like on-screen Korean keys. Without
+     * this, hardware keys bypass the IME and reach the app as English.
+     * Returns true when the event was consumed here.
+     */
+    private boolean handlePhysicalKeyDown(int keyCode, KeyEvent event) {
+        if (mKeyboardController == null || getCurrentInputConnection() == null) {
+            return false;
+        }
+        int meta = event.getMetaState();
+        if ((meta & (KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON)) != 0) {
+            return false; // leave shortcuts to the app
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH
+                || (keyCode == KeyEvent.KEYCODE_SPACE && event.isShiftPressed())) {
+            if (event.getRepeatCount() == 0) {
+                finishComposing();
+                mKeyboardController.switchToNextKeyboard();
+            }
+            mPhysicalToggleKeyDown = true;
+            return true;
+        }
+
+        if (!mKeyboardController.isKoreanKeyboardActive()) {
+            return false;
+        }
+
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info != null) {
+            int inputClass = info.inputType & InputType.TYPE_MASK_CLASS;
+            if (inputClass == InputType.TYPE_CLASS_NUMBER
+                    || inputClass == InputType.TYPE_CLASS_PHONE
+                    || inputClass == InputType.TYPE_CLASS_DATETIME) {
+                return false;
+            }
+        }
+
+        String jamo = physicalKeyToJamo(keyCode, event.isShiftPressed());
+        if (jamo != null) {
+            handleTextEntry(InputListener.ENTRY_TYPE_STRING, keyCode, jamo);
+            return true;
+        }
+
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DEL:
+                if (koreanAutomata.isComposing()) {
+                    handleTextEntry(InputListener.ENTRY_TYPE_BACKSPACE, keyCode, null);
+                    return true;
+                }
+                return false; // not composing: let the app delete a character
+            case KeyEvent.KEYCODE_SPACE:
+                // Route through the automata so composing text is committed first.
+                handleTextEntry(InputListener.ENTRY_TYPE_STRING, keyCode, " ");
+                return true;
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (koreanAutomata.isComposing()) {
+                    // First Enter only confirms the composition, like other Korean IMEs.
+                    finishComposing();
+                    mPhysicalEnterConsumed = true;
+                    return true;
+                }
+                return false;
+            default:
+                break;
+        }
+
+        // Digits/punctuation while composing: commit the syllable first, then the char.
+        if (koreanAutomata.isComposing() && event.isPrintingKey()) {
+            int unicode = event.getUnicodeChar(meta);
+            if (unicode != 0) {
+                handleTextEntry(InputListener.ENTRY_TYPE_STRING, keyCode,
+                        String.valueOf((char) unicode));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean handlePhysicalKeyUp(int keyCode, KeyEvent event) {
+        if (mPhysicalToggleKeyDown
+                && (keyCode == KeyEvent.KEYCODE_SPACE
+                        || keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH)) {
+            mPhysicalToggleKeyDown = false;
+            return true;
+        }
+        if (mPhysicalEnterConsumed
+                && (keyCode == KeyEvent.KEYCODE_ENTER
+                        || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            mPhysicalEnterConsumed = false;
+            return true;
+        }
+        // Swallow key-ups matching letter/space/backspace downs consumed above.
+        if (mKeyboardController != null && mKeyboardController.isKoreanKeyboardActive()
+                && (physicalKeyToJamo(keyCode, false) != null
+                        || keyCode == KeyEvent.KEYCODE_SPACE
+                        || keyCode == KeyEvent.KEYCODE_DEL)) {
+            return true;
+        }
+        return false;
+    }
+
+    private void finishComposing() {
+        InputConnection connection = getCurrentInputConnection();
+        KoreanAutomata.Output output = koreanAutomata.finish();
+        if (connection != null && output.getCommitted() != null) {
+            connection.commitText(output.getCommitted(), 1);
+        }
+    }
+
+    /** Two-beolsik mapping of a physical letter key to jamo, or null if not A-Z. */
+    private static String physicalKeyToJamo(int keyCode, boolean shifted) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_Q: return shifted ? "\u3143" : "\u3142"; // ㅃ ㅂ
+            case KeyEvent.KEYCODE_W: return shifted ? "\u3149" : "\u3148"; // ㅉ ㅈ
+            case KeyEvent.KEYCODE_E: return shifted ? "\u3138" : "\u3137";
+            case KeyEvent.KEYCODE_R: return shifted ? "\u3132" : "\u3131";
+            case KeyEvent.KEYCODE_T: return shifted ? "\u3146" : "\u3145";
+            case KeyEvent.KEYCODE_Y: return "\u315b";
+            case KeyEvent.KEYCODE_U: return "\u3155";
+            case KeyEvent.KEYCODE_I: return "\u3151";
+            case KeyEvent.KEYCODE_O: return shifted ? "\u3152" : "\u3150";
+            case KeyEvent.KEYCODE_P: return shifted ? "\u3156" : "\u3154";
+            case KeyEvent.KEYCODE_A: return "\u3141";
+            case KeyEvent.KEYCODE_S: return "\u3134";
+            case KeyEvent.KEYCODE_D: return "\u3147";
+            case KeyEvent.KEYCODE_F: return "\u3139";
+            case KeyEvent.KEYCODE_G: return "\u314e";
+            case KeyEvent.KEYCODE_H: return "\u3157";
+            case KeyEvent.KEYCODE_J: return "\u3153";
+            case KeyEvent.KEYCODE_K: return "\u314f";
+            case KeyEvent.KEYCODE_L: return "\u3163";
+            case KeyEvent.KEYCODE_Z: return "\u314b";
+            case KeyEvent.KEYCODE_X: return "\u314c";
+            case KeyEvent.KEYCODE_C: return "\u314a";
+            case KeyEvent.KEYCODE_V: return "\u314d";
+            case KeyEvent.KEYCODE_B: return "\u3160";
+            case KeyEvent.KEYCODE_N: return "\u315c";
+            case KeyEvent.KEYCODE_M: return "\u3161";
+            default: return null;
+        }
     }
 
     private KeyEvent mapEscToBack(KeyEvent event) {

@@ -858,6 +858,16 @@ public class LeanbackKeyboardController implements LeanbackKeyboardContainer.Voi
         mHideKeyboardWhenPhysicalKeyboardUsed = hide;
     }
 
+    public boolean isKoreanKeyboardActive() {
+        return mContainer != null && mContainer.isKoreanKeyboardActive();
+    }
+
+    public void switchToNextKeyboard() {
+        if (mContainer != null) {
+            mContainer.switchToNextKeyboard();
+        }
+    }
+
     private class DoubleClickDetector {
         final long DOUBLE_CLICK_TIMEOUT_MS;
         boolean mFirstClickShiftLocked;
